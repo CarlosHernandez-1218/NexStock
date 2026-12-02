@@ -122,4 +122,10 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
+    // Sprint 3 - IA: Gemini con Firebase AI Logic (sin API key en la app)
+    implementation(libs.firebase.ai)
+    // App Check: Play Integrity en release y token de depuración solo en debug
+    implementation(libs.firebase.appcheck)
+    implementation(libs.firebase.appcheck.playintegrity)
+    debugImplementation(libs.firebase.appcheck.debug)
 }
