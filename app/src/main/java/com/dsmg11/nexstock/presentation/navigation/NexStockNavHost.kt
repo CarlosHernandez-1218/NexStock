@@ -33,6 +33,8 @@ import com.dsmg11.nexstock.presentation.reception.ReceptionRegisterScreen
 import com.dsmg11.nexstock.presentation.replenishment.PendingOrdersScreen
 import com.dsmg11.nexstock.presentation.returns.ReturnListScreen
 import com.dsmg11.nexstock.presentation.assistant.AssistantScreen
+import com.dsmg11.nexstock.presentation.rotation.RotationAnalysisScreen
+import com.dsmg11.nexstock.presentation.sales.SalesScreen
 
 @Composable
 fun NexStockNavHost(
@@ -85,6 +87,8 @@ fun NexStockNavHost(
                         AppFeature.DASHBOARD -> navController.navigate(Screen.Dashboard.route)
                         AppFeature.DEVOLUCIONES -> navController.navigate(Screen.Returns.route)
                         AppFeature.ASISTENTE -> navController.navigate(Screen.Assistant.route)
+                        AppFeature.VENTAS -> navController.navigate(Screen.Sales.route)
+                        AppFeature.ROTACION -> navController.navigate(Screen.Rotation.route)
                         else -> Toast.makeText(
                             context,
                             "${feature.title}: disponible en el Sprint ${feature.sprint}",
@@ -182,6 +186,15 @@ fun NexStockNavHost(
         }
         composable(Screen.Assistant.route) {
             AssistantScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Screen.Sales.route) {
+            SalesScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Screen.Rotation.route) {
+            RotationAnalysisScreen(
+                onBack = { navController.popBackStack() },
+                onOpenReturns = { navController.navigate(Screen.Returns.route) }
+            )
         }
     }
 }

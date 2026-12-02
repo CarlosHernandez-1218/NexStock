@@ -27,4 +27,6 @@ sealed class Screen(val route: String) {
     data object Dashboard : Screen("dashboard")
     data object Returns : Screen("returns")
     data object Assistant : Screen("assistant")
+    data object Sales : Screen("sales")
+    data object Rotation : Screen("rotation_analysis")
 }
