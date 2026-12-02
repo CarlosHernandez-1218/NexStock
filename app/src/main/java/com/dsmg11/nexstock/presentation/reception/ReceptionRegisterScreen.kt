@@ -70,6 +70,9 @@ import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material3.OutlinedButton
 
 // MOV-48 y MOV-49: registrar lo que llegó de una orden, escaneando o digitando cantidades
 @Composable
@@ -135,6 +138,14 @@ fun ReceptionRegisterScreen(
     var showReview by remember { mutableStateOf(false) }
     var incidentItem by remember {
         mutableStateOf<PurchaseOrderItem?>(null)
+    }
+    // IA 2: cámara para la foto de la guía o factura
+    var showGuideCamera by remember { mutableStateOf(false) }
+    val guideCameraPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) showGuideCamera = true
+        else Toast.makeText(context, "Se necesita permiso de cámara para leer la guía", Toast.LENGTH_SHORT).show()
     }
     val openScanner = rememberBarcodeScanner(
         onScanned = viewModel::onBarcodeScanned,
@@ -348,8 +359,30 @@ fun ReceptionRegisterScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("Escanear código de barras")
                 }
+                // IA 2: leer la guía de remisión o factura con IA
+                OutlinedButton(
+                    onClick = {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) showGuideCamera = true
+                        else guideCameraPermission.launch(Manifest.permission.CAMERA)
+                    },
+                    enabled = !uiState.isReadingGuide,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    if (uiState.isReadingGuide) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Leyendo la guía con IA…")
+                    } else {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Leer guía o factura con IA")
+                    }
+                }
                 Text(
-                    "Escanea cada unidad que llegó o escribe la cantidad.",
+                    "Escanea cada unidad, escribe la cantidad o toma una foto de la guía.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp)
@@ -409,6 +442,18 @@ fun ReceptionRegisterScreen(
                 }
             }
         }
+    }
+
+    if (showGuideCamera) {
+        ReceptionEvidenceCamera(
+            onDismiss = { showGuideCamera = false },
+            onPhotoCaptured = { uri ->
+                showGuideCamera = false
+                viewModel.onGuidePhotoCaptured(uri)
+            },
+            directoryName = "delivery_guides",
+            filePrefix = "guide"
+        )
     }
 
     if (showReview && order != null) {

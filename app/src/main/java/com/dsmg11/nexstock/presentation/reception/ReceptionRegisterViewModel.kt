@@ -23,6 +23,7 @@ import com.dsmg11.nexstock.domain.model.ReceptionLocation
 import com.dsmg11.nexstock.domain.usecase.reception.GetCurrentReceptionLocationUseCase
 import com.dsmg11.nexstock.domain.model.ReceptionLocationValidation
 import com.dsmg11.nexstock.domain.usecase.reception.ValidateReceptionLocationUseCase
+import com.dsmg11.nexstock.domain.usecase.ai.ReadDeliveryGuideUseCase
 
 data class ReceptionRegisterUiState(
     val order: PurchaseOrder? = null,
@@ -41,7 +42,8 @@ data class ReceptionRegisterUiState(
     val scanCount: Int = 0,                         // sube en cada escaneo válido (para desplazar la lista)
     val message: String? = null,
     val isSaving: Boolean = false,
-    val saved: Boolean = false                      // true al guardar: la pantalla se cierra
+    val saved: Boolean = false,                     // true al guardar: la pantalla se cierra
+    val isReadingGuide: Boolean = false             // IA 2: leyendo la foto de la guía
 ) {
     val totalUnits: Int get() = quantities.values.sum()
     val canReview: Boolean get() = totalUnits > 0 && !isSaving && order?.isPendingReception == true
@@ -63,7 +65,8 @@ class ReceptionRegisterViewModel @Inject constructor(
     private val getCurrentLocation:
     GetCurrentReceptionLocationUseCase,
     private val validateReceptionLocation:
-    ValidateReceptionLocationUseCase
+    ValidateReceptionLocationUseCase,
+    private val readDeliveryGuide: ReadDeliveryGuideUseCase
 ) : ViewModel() {
 
     private val orderId: String = checkNotNull(savedStateHandle["orderId"])
@@ -126,6 +129,41 @@ class ReceptionRegisterViewModel @Inject constructor(
     }
 
     fun onScannerError(message: String) = showMessage(message)
+
+    // IA 2: la IA lee la foto de la guía o factura y llena las cantidades de los productos que reconoce.
+    // Nada se guarda hasta que el almacenero revisa y confirma.
+    fun onGuidePhotoCaptured(photoUri: String) {
+        val state = _uiState.value
+        val order = state.order ?: return
+        if (state.isReadingGuide) return
+        _uiState.update { it.copy(isReadingGuide = true) }
+        viewModelScope.launch {
+            readDeliveryGuide(order, photoUri)
+                .onSuccess { read ->
+                    _uiState.update {
+                        if (read.isEmpty()) {
+                            it.copy(
+                                isReadingGuide = false,
+                                message = "La IA no reconoció productos de esta orden en la foto"
+                            )
+                        } else {
+                            it.copy(
+                                isReadingGuide = false,
+                                quantities = it.quantities + read,
+                                highlightedCode = read.keys.first(),
+                                scanCount = it.scanCount + 1,
+                                message = "La IA llenó ${read.size} productos. Revisa las cantidades antes de guardar."
+                            )
+                        }
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update {
+                        it.copy(isReadingGuide = false, message = e.message ?: "No se pudo leer la guía")
+                    }
+                }
+        }
+    }
 
     fun onIncrement(code: String) = setQuantity(code, (_uiState.value.quantities[code] ?: 0) + 1)
 
