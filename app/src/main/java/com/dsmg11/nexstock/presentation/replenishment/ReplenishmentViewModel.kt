@@ -148,15 +148,18 @@ class ReplenishmentViewModel @Inject constructor(
         _uiState.update { it.copy(isSuggesting = true) }
         viewModelScope.launch {
             suggestReplenishment(state.candidates)
-                .onSuccess { suggestions ->
+                .onSuccess { advice ->
                     _uiState.update { current ->
-                        val valid = suggestions.filterKeys { code -> current.candidates.any { it.code == code } }
+                        val valid = advice.suggestions.filterKeys { code -> current.candidates.any { it.code == code } }
+                        // MOV-79: se avisa si la sugerencia usó el historial de ventas
+                        val source = if (advice.usedSalesHistory) "con las ventas de los últimos 90 días"
+                        else "sin historial de ventas, solo con la rotación"
                         current.copy(
                             isSuggesting = false,
                             aiSuggestions = valid,
                             selected = current.selected + valid.mapValues { it.value.quantity },
                             message = if (valid.isEmpty()) "La IA no devolvió sugerencias"
-                            else "La IA sugirió ${valid.size} cantidades. Revísalas antes de continuar."
+                            else "La IA sugirió ${valid.size} cantidades ($source). Revísalas antes de continuar."
                         )
                     }
                 }
