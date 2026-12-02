@@ -54,7 +54,7 @@ class RegisterReceptionUseCase @Inject constructor(
             incidents = incidents,
             receivedBy = user.uid,
             receivedAt = System.currentTimeMillis(),
-            // MOV-56 se implementará después
+
             location = location,                     // MOV-56: ubicación obtenida del dispositivo
             pendingSync = true
         )
