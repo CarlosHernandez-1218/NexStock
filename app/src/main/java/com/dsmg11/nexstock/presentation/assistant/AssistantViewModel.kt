@@ -4,11 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dsmg11.nexstock.domain.model.AssistantMessage
 import com.dsmg11.nexstock.domain.model.Product
+import com.dsmg11.nexstock.domain.model.PurchaseOrder
+import com.dsmg11.nexstock.domain.model.SaleRecord
 import com.dsmg11.nexstock.domain.model.UserProfile
 import com.dsmg11.nexstock.domain.usecase.GetCurrentUserUseCase
 import com.dsmg11.nexstock.domain.usecase.ai.AskAssistantUseCase
+import com.dsmg11.nexstock.domain.usecase.ai.AssistantHistoryUseCase
 import com.dsmg11.nexstock.domain.usecase.catalog.ObserveProductsUseCase
 import com.dsmg11.nexstock.domain.usecase.profile.ObserveUserProfileUseCase
+import com.dsmg11.nexstock.domain.usecase.replenishment.ObserveOrdersUseCase
+import com.dsmg11.nexstock.domain.usecase.sales.ObserveSalesUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,23 +35,29 @@ data class AssistantUiState(
     val message: String? = null            // aviso para mostrar una vez
 ) {
     val canSend: Boolean get() = input.isNotBlank() && !isThinking
-    val showSuggestions: Boolean get() = messages.size == 1 && !isThinking
+    val showSuggestions: Boolean get() = !isThinking && messages.none { it.fromUser }
+    val hasHistory: Boolean get() = messages.size > 1
 }
 
 private val WELCOME = AssistantMessage(
-    text = "Hola, soy el asistente de NexStock. Pregúntame por el stock, los productos agotados " +
+    text = "Hola, soy el asistente de NexStock. Pregúntame por el stock, la rotación, las órdenes de compra " +
         "o qué conviene reponer. Puedes escribir o tocar el micrófono para hablar.",
     fromUser = false
 )
 
-// IA 3: asistente de inventario por texto y voz
+// HU13: asistente de inventario por texto y voz
 @HiltViewModel
 class AssistantViewModel @Inject constructor(
     getCurrentUser: GetCurrentUserUseCase,
     observeUserProfile: ObserveUserProfileUseCase,
     observeProducts: ObserveProductsUseCase,
-    private val askAssistant: AskAssistantUseCase
+    observeOrders: ObserveOrdersUseCase,
+    observeSales: ObserveSalesUseCase,
+    private val askAssistant: AskAssistantUseCase,
+    private val history: AssistantHistoryUseCase
 ) : ViewModel() {
+
+    private val uid: String? = getCurrentUser()?.uid
 
     private val _uiState = MutableStateFlow(AssistantUiState())
     val uiState: StateFlow<AssistantUiState> = _uiState.asStateFlow()
@@ -56,10 +67,33 @@ class AssistantViewModel @Inject constructor(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    // MOV-86: órdenes de compra (si no hay internet o permiso, el asistente responde sin ellas)
+    private val orders: StateFlow<List<PurchaseOrder>> = observeOrders()
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // MOV-86: ventas de los últimos 90 días, para responder sobre rotación y reposición
+    private val sales: StateFlow<List<SaleRecord>> = observeSales(90)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val profile: StateFlow<UserProfile?> =
-        (getCurrentUser()?.let { observeUserProfile(it.uid) } ?: flowOf(null))
+        (uid?.let { observeUserProfile(it) } ?: flowOf(null))
             .catch { emit(null) }
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    init {
+        // MOV-87: al abrir, se carga el historial de consultas de este usuario
+        uid?.let { id ->
+            viewModelScope.launch {
+                val saved = history.load(id)
+                if (saved.isNotEmpty()) {
+                    // Solo si el usuario todavía no empezó a preguntar en esta pantalla
+                    _uiState.update { if (it.messages.size == 1) it.copy(messages = listOf(WELCOME) + saved) else it }
+                }
+            }
+        }
+    }
 
     fun onInputChange(text: String) = _uiState.update {
         it.copy(input = text.take(AskAssistantUseCase.MAX_QUESTION))
@@ -77,7 +111,7 @@ class AssistantViewModel @Inject constructor(
         val state = _uiState.value
         if (question.isBlank() || state.isThinking) return
         // El historial que se envía no incluye el saludo inicial
-        val history = state.messages.drop(1)
+        val previous = state.messages.drop(1)
         _uiState.update {
             it.copy(
                 messages = it.messages + AssistantMessage(question, fromUser = true),
@@ -87,7 +121,7 @@ class AssistantViewModel @Inject constructor(
             )
         }
         viewModelScope.launch {
-            askAssistant(question, profile.value, products.value, history)
+            askAssistant(question, profile.value, products.value, orders.value, sales.value, previous)
                 .onSuccess { answer ->
                     _uiState.update {
                         it.copy(
@@ -96,13 +130,27 @@ class AssistantViewModel @Inject constructor(
                             toSpeak = if (it.speakAnswers) answer else null
                         )
                     }
+                    saveHistory()
                 }
                 .onFailure { e ->
                     _uiState.update {
                         it.copy(isThinking = false, message = e.message ?: "No se pudo obtener la respuesta")
                     }
+                    saveHistory()
                 }
         }
+    }
+
+    // MOV-87: se guarda la conversación (sin el saludo) en el celular, para este usuario
+    private suspend fun saveHistory() {
+        val id = uid ?: return
+        history.save(id, _uiState.value.messages.drop(1))
+    }
+
+    fun onClearHistory() {
+        val id = uid
+        _uiState.update { it.copy(messages = listOf(WELCOME), toSpeak = null, message = "Historial borrado") }
+        if (id != null) viewModelScope.launch { history.clear(id) }
     }
 
     fun onToggleSpeak() = _uiState.update { it.copy(speakAnswers = !it.speakAnswers, toSpeak = null) }

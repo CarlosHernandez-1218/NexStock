@@ -25,5 +25,20 @@ data class Reception(
     val receivedBy: String = "",               // uid del almacenero
     val receivedAt: Long = 0L,
     val location: ReceptionLocation? = null,   // la llena la HU08 (geolocalización)
+    // MOV-74 y MOV-76: datos de la guía o factura del proveedor asociados a esta recepción
+    val document: ReceptionDocument? = null,
     val pendingSync: Boolean = false           // solo local: aún no se sube a Firestore
 )
+
+// MOV-74: datos del documento del proveedor (leídos con IA y corregibles por el almacenero)
+data class ReceptionDocument(
+    val type: String = "",              // GUIA o FACTURA
+    val number: String = "",            // ej. T001-00004587
+    val supplierRuc: String = "",
+    val supplierName: String = "",
+    val issueDate: String = "",         // dd/MM/yyyy
+    val totalAmount: String = ""        // importe total, ej. 1250.00 (vacío si es una guía sin importe)
+) {
+    val isEmpty: Boolean
+        get() = listOf(type, number, supplierRuc, supplierName, issueDate, totalAmount).all { it.isBlank() }
+}

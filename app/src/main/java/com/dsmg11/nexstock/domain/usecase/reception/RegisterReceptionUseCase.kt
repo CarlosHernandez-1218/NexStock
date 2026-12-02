@@ -11,13 +11,15 @@ import java.util.UUID
 import javax.inject.Inject
 import com.dsmg11.nexstock.domain.model.ReceptionIncident
 import com.dsmg11.nexstock.domain.model.ReceptionLocation
+import com.dsmg11.nexstock.domain.model.ReceptionDocument
 
 // MOV-50: arma la recepción con lo que llegó y la guarda (también sin internet)
 class RegisterReceptionUseCase @Inject constructor(
     private val repository: ReceptionRepository,
     private val getCurrentUser: GetCurrentUserUseCase
 ) {
-    suspend operator fun invoke(order: PurchaseOrder, quantities: Map<String, Int>,incidents: List<ReceptionIncident> = emptyList(),location: ReceptionLocation): Result<Reception> {
+    suspend operator fun invoke(order: PurchaseOrder, quantities: Map<String, Int>,incidents: List<ReceptionIncident> = emptyList(),location: ReceptionLocation,
+                                document: ReceptionDocument? = null): Result<Reception> {
         val user = getCurrentUser()
             ?: return Result.failure(IllegalStateException("Inicia sesión para registrar la recepción"))
         if (!order.isPendingReception) {
@@ -56,6 +58,7 @@ class RegisterReceptionUseCase @Inject constructor(
             receivedAt = System.currentTimeMillis(),
 
             location = location,                     // MOV-56: ubicación obtenida del dispositivo
+            document = document,                     // MOV-76: guía o factura asociada a esta recepción
             pendingSync = true
         )
         return repository.register(reception).map { reception }

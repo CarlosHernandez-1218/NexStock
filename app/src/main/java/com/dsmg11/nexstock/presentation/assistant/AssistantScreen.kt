@@ -35,6 +35,9 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -64,7 +67,8 @@ import java.util.Locale
 private val SUGGESTIONS = listOf(
     "¿Qué productos están agotados?",
     "¿Qué debo reponer primero?",
-    "¿Cuántos productos tienen stock bajo?"
+    "¿Qué órdenes están pendientes de recepción?",
+    "¿Qué productos se vendieron más este mes?"
 )
 
 // IA 3: asistente de inventario. Usa dos recursos de audio del celular:
@@ -77,6 +81,7 @@ fun AssistantScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val listState = rememberLazyListState()
+    var confirmClear by remember { mutableStateOf(false) }
 
     // Lectura en voz alta: el motor de TextToSpeech del celular, en español
     var ttsReady by remember { mutableStateOf(false) }
@@ -142,6 +147,17 @@ fun AssistantScreen(
         if (last >= 0) listState.animateScrollToItem(last)
     }
 
+    if (confirmClear) {
+        ClearHistoryDialog(
+            onConfirm = {
+                confirmClear = false
+                tts.stop()
+                viewModel.onClearHistory()
+            },
+            onDismiss = { confirmClear = false }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -153,6 +169,10 @@ fun AssistantScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
             }
             Text("Asistente IA", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            // MOV-87: borrar el historial guardado de este usuario
+            IconButton(onClick = { confirmClear = true }, enabled = uiState.hasHistory && !uiState.isThinking) {
+                Icon(Icons.Filled.DeleteSweep, contentDescription = "Borrar historial")
+            }
             IconButton(onClick = {
                 tts.stop()
                 viewModel.onToggleSpeak()
@@ -222,6 +242,17 @@ fun AssistantScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ClearHistoryDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Borrar historial") },
+        text = { Text("Se borrarán las consultas guardadas en este celular. ¿Continuar?") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Borrar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
 }
 
 @Composable

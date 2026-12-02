@@ -2,14 +2,22 @@ package com.dsmg11.nexstock.domain.usecase.ai
 
 import com.dsmg11.nexstock.domain.model.AssistantMessage
 import com.dsmg11.nexstock.domain.model.Product
+import com.dsmg11.nexstock.domain.model.PurchaseOrder
+import com.dsmg11.nexstock.domain.model.SaleRecord
 import com.dsmg11.nexstock.domain.model.UserProfile
+import com.dsmg11.nexstock.domain.model.UserRole
+import com.dsmg11.nexstock.domain.model.isPendingReception
+import com.dsmg11.nexstock.domain.model.statsByProduct
 import com.dsmg11.nexstock.domain.model.stockLevel
 import com.dsmg11.nexstock.domain.repository.AiRepository
 import com.dsmg11.nexstock.domain.usecase.catalog.CatalogPermissions
+import com.dsmg11.nexstock.domain.usecase.replenishment.OrderPermissions
 import javax.inject.Inject
 
-// IA 3: asistente que responde preguntas sobre el inventario, escritas o dictadas por voz.
-// Solo recibe los productos que el usuario puede ver (el Jefe de Línea, solo sus líneas).
+// HU13 (MOV-84 a MOV-86): asistente que responde preguntas sobre stock, rotación, órdenes y reposición.
+// Solo recibe los datos que el usuario puede ver en la app (datos controlados):
+// - Productos: el Jefe de Línea, solo los de sus líneas.
+// - Órdenes: Administrador todas; Jefe de Línea las de sus líneas; Almacenero las pendientes de recepción.
 class AskAssistantUseCase @Inject constructor(
     private val repository: AiRepository
 ) {
@@ -17,16 +25,35 @@ class AskAssistantUseCase @Inject constructor(
         question: String,
         profile: UserProfile?,
         products: List<Product>,
+        orders: List<PurchaseOrder>,
+        sales: List<SaleRecord>,
         history: List<AssistantMessage>
     ): Result<String> {
         val clean = question.trim().take(MAX_QUESTION)
         if (clean.isBlank()) return Result.failure(IllegalArgumentException("Escribe o dicta una pregunta"))
 
-        val visible = CatalogPermissions.visibleProducts(profile, products)
+        val visibleProducts = CatalogPermissions.visibleProducts(profile, products)
             .sortedWith(compareByDescending<Product> { it.stockLevel }.thenBy { it.name })   // alertas primero
             .take(MAX_PRODUCTS)
 
-        return repository.askAssistant(clean, visible, alternating(history.takeLast(MAX_HISTORY)))
+        val visibleOrders = when (profile?.role) {
+            UserRole.ALMACENERO -> orders.filter { it.isPendingReception }
+            else -> OrderPermissions.visibleOrders(profile, orders)
+        }
+            .filter { it.consolidatedInto.isBlank() }      // las órdenes ya juntadas en otra no cuentan
+            .sortedByDescending { it.createdAt }
+            .take(MAX_ORDERS)
+
+        val codes = visibleProducts.map { it.code }.toSet()
+        val stats = sales.statsByProduct().filterKeys { it in codes }
+
+        return repository.askAssistant(
+            question = clean,
+            products = visibleProducts,
+            orders = visibleOrders,
+            sales = stats,
+            history = alternating(history.takeLast(MAX_HISTORY))
+        )
     }
 
     // Gemini espera turnos alternados (usuario, modelo, usuario…). Si una pregunta anterior falló,
@@ -45,6 +72,7 @@ class AskAssistantUseCase @Inject constructor(
     companion object {
         const val MAX_QUESTION = 300
         private const val MAX_PRODUCTS = 300
+        private const val MAX_ORDERS = 40
         private const val MAX_HISTORY = 6
     }
 }

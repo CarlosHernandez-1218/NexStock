@@ -53,6 +53,17 @@ fun Reception.toFirestoreMap(): Map<String, Any?> = mapOf(
             "photoUrl" to incident.photoUrl
         )
     },
+    // MOV-74 y MOV-76: datos de la guía o factura asociada
+    "document" to document?.let { doc ->
+        mapOf(
+            "type" to doc.type,
+            "number" to doc.number,
+            "supplierRuc" to doc.supplierRuc,
+            "supplierName" to doc.supplierName,
+            "issueDate" to doc.issueDate,
+            "totalAmount" to doc.totalAmount.toDoubleOrNull()
+        )
+    },
     "receivedBy" to receivedBy,
     "receivedAt" to receivedAt,
     "location" to location?.let { mapOf("latitude" to it.latitude, "longitude" to it.longitude) }
