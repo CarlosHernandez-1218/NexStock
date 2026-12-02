@@ -14,6 +14,9 @@ import dagger.hilt.android.HiltAndroidApp
 class NexStockApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // IA: App Check protege a Firebase AI Logic para que solo esta app pueda usar Gemini.
+        // Debug usa un token de depuración; release usa Play Integrity (ver src/debug y src/release).
+        AppCheckSetup.install()
         // Si quedaron cambios sin subir de una sesión anterior, se programan de nuevo
         ProductSyncWorker.enqueue(this)
         ReceptionSyncWorker.enqueue(this)

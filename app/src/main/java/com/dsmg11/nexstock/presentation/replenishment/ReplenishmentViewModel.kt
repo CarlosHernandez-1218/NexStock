@@ -16,6 +16,8 @@ import com.dsmg11.nexstock.domain.model.PurchaseOrderItem
 import com.dsmg11.nexstock.domain.usecase.replenishment.CreatePurchaseOrderUseCase
 import com.dsmg11.nexstock.domain.model.OrderSchedule
 import com.dsmg11.nexstock.domain.usecase.replenishment.ObserveOrderSchedulesUseCase
+import com.dsmg11.nexstock.domain.model.AiQuantitySuggestion
+import com.dsmg11.nexstock.domain.usecase.ai.SuggestReplenishmentUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +43,10 @@ data class ReplenishmentUiState(
     val deliveryDate: Long? = null,                 // fecha máxima pactada (medianoche UTC, en milisegundos)
     val isSaving: Boolean = false,
     val schedules: List<OrderSchedule> = emptyList(),
-    val message: String? = null                    // aviso de éxito o error para mostrar una vez
+    val message: String? = null,                   // aviso de éxito o error para mostrar una vez
+    // IA 1: cantidades propuestas por la IA (código -> sugerencia) y si la consulta está en curso
+    val aiSuggestions: Map<String, AiQuantitySuggestion> = emptyMap(),
+    val isSuggesting: Boolean = false
 ) {
     val selectedCount: Int get() = selected.size
     // Se puede continuar con al menos un producto y todas las cantidades mayores que 0
@@ -64,7 +69,8 @@ class ReplenishmentViewModel @Inject constructor(
     observeSuppliers: ObserveSuppliersUseCase,
     observeSchedules: ObserveOrderSchedulesUseCase,
     private val getCandidates: GetReplenishmentCandidatesUseCase,
-    private val createPurchaseOrder: CreatePurchaseOrderUseCase
+    private val createPurchaseOrder: CreatePurchaseOrderUseCase,
+    private val suggestReplenishment: SuggestReplenishmentUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ReplenishmentUiState())
@@ -117,7 +123,7 @@ class ReplenishmentViewModel @Inject constructor(
         val selected = if (product.code in state.selected) {
             state.selected - product.code
         } else {
-            state.selected + (product.code to product.suggestedQuantity)
+            state.selected + (product.code to state.quantityFor(product))
         }
         state.copy(selected = selected)
     }
@@ -129,10 +135,38 @@ class ReplenishmentViewModel @Inject constructor(
     }
 
     fun onSelectAll() = _uiState.update { state ->
-        state.copy(selected = state.candidates.associate { it.code to (state.selected[it.code] ?: it.suggestedQuantity) })
+        state.copy(selected = state.candidates.associate { it.code to (state.selected[it.code] ?: state.quantityFor(it)) })
     }
 
     fun onClearSelection() = _uiState.update { it.copy(selected = emptyMap()) }
+
+    // IA 1: pide a la IA cantidades para todos los candidatos y los deja seleccionados.
+    // El jefe de línea puede cambiar cualquier cantidad o quitar productos antes de continuar.
+    fun onSuggestWithAi() {
+        val state = _uiState.value
+        if (state.isSuggesting || state.candidates.isEmpty()) return
+        _uiState.update { it.copy(isSuggesting = true) }
+        viewModelScope.launch {
+            suggestReplenishment(state.candidates)
+                .onSuccess { suggestions ->
+                    _uiState.update { current ->
+                        val valid = suggestions.filterKeys { code -> current.candidates.any { it.code == code } }
+                        current.copy(
+                            isSuggesting = false,
+                            aiSuggestions = valid,
+                            selected = current.selected + valid.mapValues { it.value.quantity },
+                            message = if (valid.isEmpty()) "La IA no devolvió sugerencias"
+                            else "La IA sugirió ${valid.size} cantidades. Revísalas antes de continuar."
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update {
+                        it.copy(isSuggesting = false, message = e.message ?: "No se pudo obtener la sugerencia")
+                    }
+                }
+        }
+    }
 
     // Paso 1 -> paso 2
     fun onContinue() = _uiState.update {
@@ -175,6 +209,7 @@ class ReplenishmentViewModel @Inject constructor(
                             selected = emptyMap(),
                             supplier = null,
                             deliveryDate = null,
+                            aiSuggestions = emptyMap(),
                             step = ReplenishmentStep.SELECCION,
                             message = "Orden de compra generada"
                         )
@@ -193,3 +228,7 @@ class ReplenishmentViewModel @Inject constructor(
 
     fun onMessageShown() = _uiState.update { it.copy(message = null) }
 }
+
+// Cantidad inicial al marcar un producto: la de la IA si ya la sugirió; si no, la regla de siempre
+private fun ReplenishmentUiState.quantityFor(product: Product): Int =
+    aiSuggestions[product.code]?.quantity ?: product.suggestedQuantity

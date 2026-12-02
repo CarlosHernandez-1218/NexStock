@@ -32,6 +32,7 @@ import com.dsmg11.nexstock.presentation.reception.ReceptionListScreen
 import com.dsmg11.nexstock.presentation.reception.ReceptionRegisterScreen
 import com.dsmg11.nexstock.presentation.replenishment.PendingOrdersScreen
 import com.dsmg11.nexstock.presentation.returns.ReturnListScreen
+import com.dsmg11.nexstock.presentation.assistant.AssistantScreen
 
 @Composable
 fun NexStockNavHost(
@@ -83,6 +84,7 @@ fun NexStockNavHost(
                         AppFeature.RECEPCION -> navController.navigate(Screen.Reception.route)
                         AppFeature.DASHBOARD -> navController.navigate(Screen.Dashboard.route)
                         AppFeature.DEVOLUCIONES -> navController.navigate(Screen.Returns.route)
+                        AppFeature.ASISTENTE -> navController.navigate(Screen.Assistant.route)
                         else -> Toast.makeText(
                             context,
                             "${feature.title}: disponible en el Sprint ${feature.sprint}",
@@ -177,6 +179,9 @@ fun NexStockNavHost(
         }
         composable(Screen.Returns.route) {
             ReturnListScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Screen.Assistant.route) {
+            AssistantScreen(onBack = { navController.popBackStack() })
         }
     }
 }

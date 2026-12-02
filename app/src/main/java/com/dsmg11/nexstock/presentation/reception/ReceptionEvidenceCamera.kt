@@ -39,7 +39,10 @@ import java.io.File
 @Composable
 fun ReceptionEvidenceCamera(
     onDismiss: () -> Unit,
-    onPhotoCaptured: (String) -> Unit
+    onPhotoCaptured: (String) -> Unit,
+    // IA 2: la foto de la guía se guarda en otra carpeta y se borra después de leerla
+    directoryName: String = "reception_incidents",
+    filePrefix: String = "incident"
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -102,6 +105,8 @@ fun ReceptionEvidenceCamera(
                             captureEvidencePhoto(
                                 context = context,
                                 cameraController = cameraController,
+                                directoryName = directoryName,
+                                filePrefix = filePrefix,
                                 onPhotoCaptured = onPhotoCaptured,
                                 onError = { message ->
                                     Toast.makeText(
@@ -131,6 +136,8 @@ fun ReceptionEvidenceCamera(
 private fun captureEvidencePhoto(
     context: Context,
     cameraController: LifecycleCameraController,
+    directoryName: String,
+    filePrefix: String,
     onPhotoCaptured: (String) -> Unit,
     onError: (String) -> Unit
 ) {
@@ -138,14 +145,14 @@ private fun captureEvidencePhoto(
     // encontrarla incluso después de cerrar la aplicación.
     val directory = File(
         context.filesDir,
-        "reception_incidents"
+        directoryName
     ).apply {
         mkdirs()
     }
 
     val file = File(
         directory,
-        "incident_${System.currentTimeMillis()}.jpg"
+        "${filePrefix}_${System.currentTimeMillis()}.jpg"
     )
 
     val outputOptions =
