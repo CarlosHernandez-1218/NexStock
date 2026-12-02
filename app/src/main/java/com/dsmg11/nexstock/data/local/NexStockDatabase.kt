@@ -5,7 +5,7 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [UserProfileEntity::class, ProductEntity::class, ReceptionEntity::class],
-    version = 5,
+    version = 6,          // 6: columna documentJson en receptions (MOV-74), ver Migrations.kt
     exportSchema = false
 )
 abstract class NexStockDatabase : RoomDatabase() {

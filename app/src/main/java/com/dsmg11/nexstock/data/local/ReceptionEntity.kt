@@ -9,6 +9,7 @@ import com.dsmg11.nexstock.domain.model.ReceptionLocation
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.dsmg11.nexstock.domain.model.ReceptionIncident
+import com.dsmg11.nexstock.domain.model.ReceptionDocument
 
 @Entity(tableName = "receptions", indices = [Index("orderId")])
 data class ReceptionEntity(
@@ -23,6 +24,8 @@ data class ReceptionEntity(
     val receivedAt: Long,
     val latitude: Double?,
     val longitude: Double?,
+    // MOV-74: datos de la guía o factura como JSON (null si no se registró el documento)
+    val documentJson: String? = null,
     val pendingSync: Boolean = true
 )
 
@@ -62,6 +65,8 @@ fun ReceptionEntity.toDomain() = Reception(
         null
     },
 
+    document = documentJson?.let { gson.fromJson(it, ReceptionDocument::class.java) },
+
     pendingSync = pendingSync
 )
 
@@ -80,5 +85,6 @@ fun Reception.toEntity() = ReceptionEntity(
     receivedAt = receivedAt,
     latitude = location?.latitude,
     longitude = location?.longitude,
+    documentJson = document?.let { gson.toJson(it) },
     pendingSync = pendingSync
 )
