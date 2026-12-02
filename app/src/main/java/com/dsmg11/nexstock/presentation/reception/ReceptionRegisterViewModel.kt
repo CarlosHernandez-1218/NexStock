@@ -24,6 +24,7 @@ import com.dsmg11.nexstock.domain.usecase.reception.GetCurrentReceptionLocationU
 import com.dsmg11.nexstock.domain.model.ReceptionLocationValidation
 import com.dsmg11.nexstock.domain.usecase.reception.ValidateReceptionLocationUseCase
 import com.dsmg11.nexstock.domain.usecase.ai.ReadDeliveryGuideUseCase
+import com.dsmg11.nexstock.domain.model.ReceptionDocument
 
 data class ReceptionRegisterUiState(
     val order: PurchaseOrder? = null,
@@ -43,8 +44,20 @@ data class ReceptionRegisterUiState(
     val message: String? = null,
     val isSaving: Boolean = false,
     val saved: Boolean = false,                     // true al guardar: la pantalla se cierra
-    val isReadingGuide: Boolean = false             // IA 2: leyendo la foto de la guía
+    val isReadingGuide: Boolean = false,            // IA 2: leyendo la foto de la guía
+    // MOV-74 a MOV-76: datos de la guía o factura (leídos con IA, editables, se guardan con la recepción)
+    val document: ReceptionDocument? = null
 ) {
+    // MOV-76: avisa si el documento parece ser de otro proveedor
+    val documentWarning: String?
+        get() {
+            val docRuc = document?.supplierRuc.orEmpty()
+            val orderRuc = order?.supplierRuc.orEmpty()
+            return if (docRuc.isNotBlank() && orderRuc.isNotBlank() && docRuc != orderRuc)
+                "El RUC del documento ($docRuc) no coincide con el proveedor de la orden ($orderRuc)"
+            else null
+        }
+
     val totalUnits: Int get() = quantities.values.sum()
     val canReview: Boolean get() = totalUnits > 0 && !isSaving && order?.isPendingReception == true
 
@@ -139,20 +152,27 @@ class ReceptionRegisterViewModel @Inject constructor(
         _uiState.update { it.copy(isReadingGuide = true) }
         viewModelScope.launch {
             readDeliveryGuide(order, photoUri)
-                .onSuccess { read ->
+                .onSuccess { reading ->
+                    val read = reading.quantities
                     _uiState.update {
+                        val document = reading.document ?: it.document
+                        val docText = if (reading.document != null) " y los datos del documento" else ""
                         if (read.isEmpty()) {
                             it.copy(
                                 isReadingGuide = false,
-                                message = "La IA no reconoció productos de esta orden en la foto"
+                                document = document,
+                                message = if (reading.document != null)
+                                    "La IA no reconoció productos de esta orden, pero sí leyó los datos del documento"
+                                else "La IA no reconoció productos de esta orden en la foto"
                             )
                         } else {
                             it.copy(
                                 isReadingGuide = false,
                                 quantities = it.quantities + read,
+                                document = document,
                                 highlightedCode = read.keys.first(),
                                 scanCount = it.scanCount + 1,
-                                message = "La IA llenó ${read.size} productos. Revisa las cantidades antes de guardar."
+                                message = "La IA llenó ${read.size} productos$docText. Revísalos antes de guardar."
                             )
                         }
                     }
@@ -164,6 +184,11 @@ class ReceptionRegisterViewModel @Inject constructor(
                 }
         }
     }
+
+    // MOV-75: el almacenero corrige los datos del documento leídos por la IA (o los escribe a mano)
+    fun onDocumentChange(document: ReceptionDocument) = _uiState.update { it.copy(document = document) }
+
+    fun onRemoveDocument() = _uiState.update { it.copy(document = null) }
 
     fun onIncrement(code: String) = setQuantity(code, (_uiState.value.quantities[code] ?: 0) + 1)
 
@@ -350,7 +375,8 @@ class ReceptionRegisterViewModel @Inject constructor(
             registerReception( order = order,
                 quantities = state.quantities,
                 incidents = state.incidents,
-                location = location )
+                location = location,
+                document = state.document?.takeUnless { it.isEmpty } )
                 .onSuccess { reception ->
                     val units = reception.items.sumOf { it.received }
                     _uiState.update {

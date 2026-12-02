@@ -73,6 +73,9 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Description
+import com.dsmg11.nexstock.domain.model.ReceptionDocument
 
 // MOV-48 y MOV-49: registrar lo que llegó de una orden, escaneando o digitando cantidades
 @Composable
@@ -168,7 +171,8 @@ fun ReceptionRegisterScreen(
     LaunchedEffect(uiState.scanCount) {
         val order = uiState.order ?: return@LaunchedEffect
         val index = order.items.indexOfFirst { it.code == uiState.highlightedCode }
-        if (index >= 0) listState.animateScrollToItem(index)
+        // +1 porque el primer elemento de la lista es la tarjeta del documento (MOV-74)
+        if (index >= 0) listState.animateScrollToItem(index + 1)
     }
 
     val order = uiState.order
@@ -394,6 +398,24 @@ fun ReceptionRegisterScreen(
                     contentPadding = PaddingValues(vertical = 8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
+                    // MOV-74 a MOV-76: datos de la guía o factura (leídos con IA y corregibles)
+                    item(key = "document") {
+                        val document = uiState.document
+                        if (document != null) {
+                            ReceptionDocumentCard(
+                                document = document,
+                                warning = uiState.documentWarning,
+                                onChange = viewModel::onDocumentChange,
+                                onRemove = viewModel::onRemoveDocument
+                            )
+                        } else {
+                            TextButton(onClick = { viewModel.onDocumentChange(ReceptionDocument()) }) {
+                                Icon(Icons.Filled.Description, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Agregar datos de la guía o factura")
+                            }
+                        }
+                    }
                     items(order.items, key = { it.code }) { item ->
                         val now = uiState.quantities[item.code] ?: 0
                         ReceptionItemCard(
@@ -494,6 +516,14 @@ fun ReceptionRegisterScreen(
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
+                    }
+                    // MOV-76: documento del proveedor asociado a la recepción
+                    uiState.document?.takeUnless { it.isEmpty }?.let { doc ->
+                        Text(
+                            "Documento: ${doc.type.ifBlank { "Documento" }} ${doc.number}".trim(),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
                     }
                     Text(
                         if (uiState.completesOrder) "La orden quedará como Recibida."
@@ -903,5 +933,100 @@ private fun QuantityTag(label: String, value: Int, color: Color) {
 private fun CenteredMessage(text: String) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Text(text, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// MOV-74 y MOV-75: datos del documento del proveedor; la IA los llena y el almacenero los corrige
+@Composable
+private fun ReceptionDocumentCard(
+    document: ReceptionDocument,
+    warning: String?,
+    onChange: (ReceptionDocument) -> Unit,
+    onRemove: () -> Unit
+) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Documento del proveedor",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onRemove) { Text("Quitar") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = document.type == "GUIA",
+                    onClick = { onChange(document.copy(type = "GUIA")) },
+                    label = { Text("Guía de remisión") }
+                )
+                FilterChip(
+                    selected = document.type == "FACTURA",
+                    onClick = { onChange(document.copy(type = "FACTURA")) },
+                    label = { Text("Factura") }
+                )
+            }
+            OutlinedTextField(
+                value = document.number,
+                onValueChange = { onChange(document.copy(number = it.take(30))) },
+                label = { Text("Serie y número") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = document.supplierRuc,
+                onValueChange = { text -> onChange(document.copy(supplierRuc = text.filter { it.isDigit() }.take(11))) },
+                label = { Text("RUC del proveedor") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = document.supplierName,
+                onValueChange = { onChange(document.copy(supplierName = it.take(80))) },
+                label = { Text("Razón social") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = document.issueDate,
+                    onValueChange = { text ->
+                        onChange(document.copy(issueDate = text.filter { it.isDigit() || it == '/' }.take(10)))
+                    },
+                    label = { Text("Fecha (dd/mm/aaaa)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = document.totalAmount,
+                    onValueChange = { text ->
+                        onChange(document.copy(totalAmount = text.filter { it.isDigit() || it == '.' }.take(12)))
+                    },
+                    label = { Text("Importe S/") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (warning != null) {
+                Text(
+                    warning,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
     }
 }
