@@ -43,6 +43,9 @@ import androidx.activity.compose.BackHandler
 import android.widget.Toast
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material3.FilledTonalButton
 
 @Composable
 fun ReplenishmentScreen(
@@ -111,6 +114,22 @@ fun ReplenishmentScreen(
             )
             uiState.candidates.isEmpty() -> CenteredMessage("No hay productos por debajo del stock mínimo")
             else -> {
+                // IA 1: la IA propone cuánto pedir de cada candidato
+                FilledTonalButton(
+                    onClick = viewModel::onSuggestWithAi,
+                    enabled = !uiState.isSuggesting,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (uiState.isSuggesting) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Calculando con IA…")
+                    } else {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sugerir cantidades con IA")
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -137,6 +156,7 @@ fun ReplenishmentScreen(
                             product = product,
                             isSelected = quantity != null,
                             quantity = quantity ?: 0,
+                            aiReason = uiState.aiSuggestions[product.code]?.reason,
                             onToggle = { viewModel.onToggleProduct(product) },
                             onQuantityChange = { viewModel.onQuantityChange(product.code, it) }
                         )
@@ -159,6 +179,7 @@ private fun CandidateItem(
     product: Product,
     isSelected: Boolean,
     quantity: Int,
+    aiReason: String?,
     onToggle: () -> Unit,
     onQuantityChange: (String) -> Unit
 ) {
@@ -196,6 +217,26 @@ private fun CandidateItem(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(product.unit, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            // IA 1: motivo de la cantidad sugerida
+            if (!aiReason.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 48.dp, top = 4.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "IA: $aiReason",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
