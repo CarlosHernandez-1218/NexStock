@@ -1,0 +1,195 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && me().role == 'ADMINISTRADOR';
+    }
+
+    function isJefe() {
+      return isSignedIn() && me().role == 'JEFE_LINEA';
+    }
+
+    function isAlmacenero() {
+      return isSignedIn() && me().role == 'ALMACENERO';
+    }
+
+    // Solo cambian estos campos del documento
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // Perfiles de usuario
+    match /users/{userId} {
+      // Cada uno lee su perfil; el Administrador lee todos
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+
+      // Al crearse, solo puede ser Almacenero y sin líneas
+      allow create: if isSignedIn()
+                    && request.auth.uid == userId
+                    && request.resource.data.role == 'ALMACENERO'
+                    && request.resource.data.assignedLines.size() == 0;
+
+      // El usuario edita sus datos, pero NO su rol, sus líneas ni su correo
+      allow update: if isAdmin()
+                    || (request.auth.uid == userId
+                        && !request.resource.data.diff(resource.data).affectedKeys()
+                             .hasAny(['role', 'assignedLines', 'email']));
+
+      allow delete: if false;
+    }
+
+    // Catálogo de productos
+    match /products/{code} {
+      // El Jefe de Línea solo gestiona las líneas que tiene asignadas
+      function managesLine(line) {
+        return me().role == 'JEFE_LINEA' && line in me().assignedLines;
+      }
+      // Recepción de mercadería (HU07) y salidas (MOV-78): solo cambia el stock
+      function onlyStockChanged() {
+        return changedOnly(['stock', 'updatedAt']);
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+                    && (isAdmin() || managesLine(request.resource.data.line));
+      allow update: if isSignedIn()
+                    && (isAdmin()
+                        || (managesLine(resource.data.line) && managesLine(request.resource.data.line))
+                        || (isAlmacenero() && onlyStockChanged()));
+      allow delete: if false;   // No se borra: se marca como "Descontinuado"
+    }
+
+    // Datos maestros: todos leen, solo el Administrador registra o desactiva
+    match /product_lines/{id} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin();
+      allow delete: if false;   // No se borra: se desactiva
+    }
+
+    match /categories/{id} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /units/{id} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Proveedores: todos leen; registran el Administrador y el Jefe de Línea
+    match /proveedores/{ruc} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() || isJefe();
+      allow delete: if false;
+    }
+
+    // Órdenes de compra (HU05, HU07)
+    match /ordenes_compra/{id} {
+      // El Almacenero las lee para recibir la mercadería (HU07)
+      allow read: if isAdmin() || isJefe() || isAlmacenero();
+
+      // Siempre nacen "Generada"
+      allow create: if (isAdmin() || isJefe())
+                    && request.resource.data.status == 'GENERADA'
+                    && request.resource.data.createdBy == request.auth.uid;
+
+      allow update: if
+        // Administrador: cambia el estado y consolida (MOV-38)
+        (isAdmin() && changedOnly(['status', 'consolidatedInto']))
+        // Jefe de Línea: solo cancela sus órdenes mientras estén Generadas
+        || (isJefe() && changedOnly(['status'])
+            && resource.data.createdBy == request.auth.uid
+            && resource.data.status == 'GENERADA'
+            && request.resource.data.status == 'CANCELADA')
+        // Recepción (HU07): suma lo recibido y pasa a Parcialmente recibida o Recibida
+        || ((isAdmin() || isAlmacenero()) && changedOnly(['status', 'received'])
+            && resource.data.status in ['ENVIADA', 'PARCIALMENTE_RECIBIDA']
+            && request.resource.data.status in ['PARCIALMENTE_RECIBIDA', 'RECIBIDA']);
+
+      allow delete: if false;
+    }
+
+    // Cronograma de órdenes por línea (MOV-35): el id es el código de la línea
+    match /cronogramas_oc/{line} {
+      allow read: if isAdmin() || isJefe();
+      allow write: if isAdmin() || (isJefe() && line in me().assignedLines);
+    }
+
+    // Recepciones de mercadería (HU07): no se editan ni se borran
+    match /recepciones/{id} {
+      allow read: if isAdmin() || isJefe() || isAlmacenero();
+      allow create: if (isAdmin() || isAlmacenero())
+                    && request.resource.data.receivedBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Devoluciones a proveedor (HU09): cada paso solo cambia sus propios campos
+    match /devoluciones/{id} {
+      // El Jefe de Línea solo actúa sobre devoluciones de las líneas que tiene asignadas
+      function jefeDeLaLinea() {
+        return isJefe() && resource.data.line in me().assignedLines;
+      }
+      // El estado pasa exactamente de "desde" a "hacia"
+      function pasa(desde, hacia) {
+        return resource.data.status == desde && request.resource.data.status == hacia;
+      }
+
+      // Leen todos los roles: los recordatorios de MOV-62/63 revisan en cualquier celular
+      allow read: if isSignedIn();
+
+      // MOV-59: nace "Registrada", a nombre de quien la registra (Administrador o Jefe de esa línea)
+      allow create: if (isAdmin() || (isJefe() && request.resource.data.line in me().assignedLines))
+                    && request.resource.data.status == 'REGISTRADA'
+                    && request.resource.data.createdBy == request.auth.uid
+                    && request.resource.data.quantity > 0;
+
+      allow update: if jefeDeLaLinea() && (
+          // MOV-60: autorizar (queda registrado quién autorizó)
+          (pasa('REGISTRADA', 'AUTORIZADA')
+             && changedOnly(['status', 'authorizedBy', 'authorizedByName', 'authorizedAt'])
+             && request.resource.data.authorizedBy == request.auth.uid)
+          // MOV-61: coordinar el recojo con el proveedor
+          || (pasa('AUTORIZADA', 'PENDIENTE_RECOJO') && changedOnly(['status', 'pickupRequestedAt']))
+          // MOV-64: confirmar el recojo (el stock se descuenta en la misma transacción)
+          || (pasa('PENDIENTE_RECOJO', 'RECOGIDA') && changedOnly(['status', 'pickedUpAt']))
+        );
+
+      allow delete: if false;   // queda el historial completo
+    }
+
+    // ★ NUEVO - Salidas de mercadería / ventas (MOV-78): historial que no se edita ni se borra
+    match /salidas/{id} {
+      // Leen todos los roles: el asistente, la reposición y el análisis de rotación usan las ventas
+      allow read: if isSignedIn();
+
+      // Registran el Administrador y el Almacenero, a su propio nombre y con cantidad positiva.
+      // Solo el Administrador puede crear datos de demostración (seed = true).
+      allow create: if (isAdmin() || isAlmacenero())
+                    && request.resource.data.registeredBy == request.auth.uid
+                    && request.resource.data.quantity > 0
+                    && (request.resource.data.seed == false || isAdmin());
+
+      allow update, delete: if false;
+    }
+
+    // Resto de colecciones (incidencias, etc.): usuarios autenticados
+    // ★ NUEVO: se agregó 'salidas' a la lista, para que use solo su propio bloque
+    match /{collection}/{document=**} {
+      allow read, write: if isSignedIn()
+        && !(collection in ['users', 'products', 'product_lines', 'categories', 'units',
+                            'proveedores', 'ordenes_compra', 'cronogramas_oc', 'recepciones',
+                            'devoluciones', 'salidas']);
+    }
+  }
+}
