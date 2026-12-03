@@ -25,3 +25,5 @@ app/google-services.json
 functions/node_modules/
 firebase-debug.log
 .firebase/
+
+/app/release/
