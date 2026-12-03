@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +51,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -68,6 +71,7 @@ fun ProfileScreen(
     val profile = uiState.profile
 
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     var showPhotoOptions by remember { mutableStateOf(false) }
     var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -202,6 +206,24 @@ fun ProfileScreen(
                 Text("Guardar cambios")
             }
         }
+
+        // Privacidad y eliminación de cuenta (requisito de Google Play)
+        Spacer(Modifier.height(24.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(8.dp))
+        TextButton(
+            onClick = { openLink(context, uriHandler, PRIVACY_POLICY_URL) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Política de privacidad")
+        }
+        TextButton(
+            onClick = { openLink(context, uriHandler, DELETE_ACCOUNT_URL) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Eliminar mi cuenta", color = MaterialTheme.colorScheme.error)
+        }
+        Spacer(Modifier.height(16.dp))
     }
 
     // Diálogo: cámara o galería
@@ -310,3 +332,13 @@ private fun initialsOf(text: String): String =
         .filter { it.isNotBlank() }
         .take(2)
         .joinToString("") { it.first().uppercase() }
+
+private const val PRIVACY_POLICY_URL = "https://ciropg.github.io/nexstock-privacidad/"
+private const val DELETE_ACCOUNT_URL = "$PRIVACY_POLICY_URL#eliminar-cuenta"
+
+// Abre el enlace en el navegador; si no hay ninguno instalado, avisa en vez de cerrar la app
+private fun openLink(context: Context, uriHandler: UriHandler, url: String) {
+    runCatching { uriHandler.openUri(url) }.onFailure {
+        Toast.makeText(context, "No se encontró un navegador para abrir el enlace", Toast.LENGTH_SHORT).show()
+    }
+}
